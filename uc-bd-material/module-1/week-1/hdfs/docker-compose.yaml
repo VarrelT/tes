@@ -1,0 +1,105 @@
+version: '3'
+
+services:
+  namenode:
+    image: apache/hadoop:3.3.5
+    container_name: namenode
+    hostname: namenode
+    user: root
+    environment:
+      - HADOOP_HOME=/opt/hadoop
+    volumes:
+      - ./hadoop_namenode:/opt/hadoop/data/nameNode
+      - ./hadoop_tmp:/opt/hadoop/data/tmp
+      - ./hadoop_config:/opt/hadoop/etc/hadoop
+      - ./start-hdfs.sh:/start-hdfs.sh
+      - ./source_data/linkedin-data:/data/linkedin-data
+    ports:
+      - "9870:9870"   # NameNode Web UI
+      - "9820:9820"   # NameNode RPC
+    command: [ "/bin/bash", "/start-hdfs.sh" ]
+    networks:
+      - hdfs_network_bridge
+
+  datanode1:
+    image: apache/hadoop:3.3.5
+    container_name: datanode1
+    hostname: datanode1
+    user: root
+    environment:
+      - HADOOP_HOME=/opt/hadoop
+    volumes:
+      - ./hadoop_datanode1:/opt/hadoop/data/dataNode
+      - ./hadoop_config:/opt/hadoop/etc/hadoop
+      - ./init-datanode.sh:/init-datanode.sh
+      - ./source_data/linkedin-data:/data/linkedin-data
+    ports:
+      - "9864:9864"   # DataNode Web UI
+      - "8042:8042"   # NodeManager Web UI
+    depends_on:
+      - namenode
+    command: [ "/bin/bash", "/init-datanode.sh" ]
+    networks:
+      - hdfs_network_bridge
+
+  resourcemanager:
+    image: apache/hadoop:3.3.5
+    container_name: resourcemanager
+    depends_on:
+      - namenode
+      - datanode1
+    ports:
+      - "8088:8088"   # YARN ResourceManager Web UI
+    env_file:
+      - ./hadoop_config/.env
+    volumes:
+      - ./hadoop_config:/opt/hadoop/etc/hadoop
+    command: ["yarn", "resourcemanager"]
+
+  nodemanager:
+    image: apache/hadoop:3.3.5
+    command: ["yarn", "nodemanager"]
+    env_file:
+      - ./hadoop_config/.env
+
+  # spark-master:
+  #   image: apache/spark:4.0.1-scala2.13-java17-python3-ubuntu
+  #   container_name: spark-master
+  #   ports:
+  #     - "8080:8080"
+  #     - "7077:7077"
+  #   networks:
+  #     - hdfs_network_bridge
+  #   volumes:
+  #     - ./spark-logs:/opt/spark-logs
+  #     - ../../app:/opt/app
+  # spark-worker:
+  #   image: apache/spark:4.0.1-scala2.13-java17-python3-ubuntu
+  #   container_name: spark-worker
+  #   depends_on:
+  #     - spark-master
+  #   ports:
+  #     - "8081:8081"
+  #   environment:
+  #     - "SPARK_MASTER=spark://spark-master:7077"
+  #   networks:
+  #     - hdfs_network_bridge
+
+  jupyter:
+    image: quay.io/jupyter/pyspark-notebook
+    command: start-notebook.sh --NotebookApp.token='' --NotebookApp.password=''
+    ports:
+      - 8888:8888
+    volumes:
+      - ./notebooks:/home/jovyan/work
+      - ./jupyter_data:/home/jovyan/data
+    networks:
+      - hdfs_network_bridge
+
+volumes:
+  notebooks:
+  data:
+
+networks:
+  hdfs_network_bridge:
+    driver: bridge

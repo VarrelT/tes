@@ -1,0 +1,50 @@
+services:
+  kafka:
+    image: quay.io/strimzi/kafka:0.51.0-kafka-4.2.0
+    container_name: week10-kafka
+    hostname: kafka
+    command:
+      - sh
+      - -c
+      - |
+        cp ./config/server.properties /tmp/server.properties
+        cat /opt/kafka/custom/server-overrides.properties >> /tmp/server.properties
+
+        ./bin/kafka-storage.sh format \
+          --ignore-formatted \
+          --standalone \
+          -t $$KAFKA_CLUSTER_ID \
+          -c /tmp/server.properties
+
+        ./bin/kafka-server-start.sh /tmp/server.properties
+    env_file:
+      - ./config/kafka.env
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    volumes:
+      - ./config/server-overrides.properties:/opt/kafka/custom/server-overrides.properties
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: week10-kafka-ui
+    depends_on:
+      - kafka
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+
+  strimzi-bridge:
+    image: quay.io/strimzi/kafka-bridge:0.33.1
+    container_name: week10-strimzi-bridge
+    depends_on:
+      - kafka
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./config/bridge.properties:/opt/strimzi/config/bridge.properties
+    command:
+      - /opt/strimzi/bin/kafka_bridge_run.sh
+      - --config-file=/opt/strimzi/config/bridge.properties

@@ -1,0 +1,224 @@
+services:
+  namenode:
+    image: apache/hadoop:3.3.5 # amd64
+    platform: linux/amd64
+    # image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    container_name: namenode
+    hostname: namenode
+    user: root
+    environment:
+      - HADOOP_HOME=/opt/hadoop
+      - HADOOP_CONF_DIR=/opt/hadoop/etc/hadoop
+    volumes:
+      - ./hadoop_namenode:/opt/hadoop/data/nameNode
+      - ./hadoop_tmp:/opt/hadoop/data/tmp
+      - ./hadoop_config:/opt/hadoop/etc/hadoop
+      - ./start-hdfs.sh:/start-hdfs.sh
+      - ./source_data/linkedin-data:/data/linkedin-data
+    env_file:
+      - ./hadoop_config/.env
+    ports:
+      - "9870:9870"   # NameNode Web UI
+      - "9000:9000"   # NameNode RPC
+    command: [ "/bin/bash", "/start-hdfs.sh" ]
+    networks:
+      - hdfs_network_bridge
+
+  datanode1:
+    image: apache/hadoop:3.3.5 # amd64
+    platform: linux/amd64
+    # image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    container_name: datanode1
+    hostname: datanode1
+    user: root
+    environment:
+      - HADOOP_HOME=/opt/hadoop
+      - HADOOP_CONF_DIR=/opt/hadoop/etc/hadoop
+    volumes:
+      - ./hadoop_datanode1:/opt/hadoop/data/dataNode
+      - ./hadoop_config:/opt/hadoop/etc/hadoop
+      - ./init-datanode.sh:/init-datanode.sh
+      - ./source_data/linkedin-data:/data/linkedin-data
+    env_file:
+      - ./hadoop_config/.env
+    ports:
+      - "9864:9864"   # DataNode Web UI
+    depends_on:
+      - namenode
+    command: [ "/bin/bash", "/init-datanode.sh" ]
+    networks:
+      - hdfs_network_bridge
+
+  jupyter:
+    image: quay.io/jupyter/pyspark-notebook
+    command: start-notebook.sh --NotebookApp.token='' --NotebookApp.password=''
+    ports:
+      - 8888:8888
+    environment:
+      - HADOOP_HOME=/opt/hadoop
+      - HADOOP_CONF_DIR=/opt/hadoop/etc/hadoop
+    volumes:
+      - ./hadoop_datanode1:/opt/hadoop/data/dataNode
+      - ./hadoop_config:/opt/hadoop/etc/hadoop
+      # - ./notebooks:/home/jovyan/work
+      # - ./jupyter_data:/home/jovyan/data'
+      # - ../../../module-2/week-6/notebooks:/home/jovyan/work
+      # - ../../../module-2/week-6/jupyter_data:/home/jovyan/data
+      - ../../../module-2/week-7/notebooks:/home/jovyan/work
+      - ../../../module-2/week-7/jupyter_data:/home/jovyan/data
+    networks:
+      - hdfs_network_bridge
+
+
+  hdfs-init:
+    image: apache/hadoop:3.3.5
+    platform: linux/amd64
+    depends_on:
+      namenode:
+        condition: service_started
+    user: root
+    environment:
+      - HADOOP_HOME=/opt/hadoop
+      - HADOOP_CONF_DIR=/opt/hadoop/etc/hadoop
+    volumes:
+      - ./hadoop_config:/opt/hadoop/etc/hadoop
+      - ./init-hive-hdfs.sh:/init-hive-hdfs.sh
+    entrypoint: ["/bin/bash", "/init-hive-hdfs.sh"]
+    networks:
+      - hdfs_network_bridge
+
+# PostgreSQL - Hive Metastore Database
+  hive-metastore-postgresql:
+    image: postgres:15-alpine
+    container_name: hive-metastore-postgresql
+    hostname: hive-metastore-postgresql
+    environment:
+      POSTGRES_DB: metastore
+      POSTGRES_USER: hive
+      POSTGRES_PASSWORD: hivepassword
+    ports:
+      - "5431:5432"
+    volumes:
+      - ./hive_config:/opt/hive/conf
+      - ./hive_postgres_data:/var/lib/postgresql/data
+    env_file:
+      - ./hive_config/.env
+    networks:
+      - hdfs_network_bridge
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hive -d metastore"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    profiles:
+      - tool
+
+  # Hive Metastore Service
+  hive-metastore:
+    image: apache/hive:4.0.0
+    container_name: hive-metastore
+    hostname: hive-metastore
+    depends_on:
+      hive-metastore-postgresql:
+        condition: service_healthy
+      namenode:
+        condition: service_started
+    environment:
+      HADOOP_CONF_DIR: /opt/hadoop/etc/hadoop
+      HADOOP_HOME: /opt/hadoop
+      HIVE_CONF_DIR: /opt/hive/conf
+      SERVICE_NAME: metastore
+      DB_DRIVER: postgres
+      SERVICE_OPTS: "-Djavax.jdo.option.ConnectionDriverName=org.postgresql.Driver -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://hive-metastore-postgresql:5432/metastore -Djavax.jdo.option.ConnectionUserName=hive -Djavax.jdo.option.ConnectionPassword=hivepassword"
+    ports:
+      - "9083:9083"   # Metastore Thrift
+    volumes:
+      - ./hive_config:/opt/hive/conf
+      - ./hadoop_config:/opt/hadoop/etc/hadoop
+      - ./jars/postgresql-42.7.9.jar:/opt/hive/lib/postgresql-42.7.9.jar
+    networks:
+      - hdfs_network_bridge
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -tuln | grep 9083 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    command: >
+      bash -c "
+      /opt/hive/bin/schematool -dbType postgres -initSchema || true &&
+      /opt/hive/bin/hive --service metastore
+      "
+    profiles:
+      - tool
+
+  # HiveServer2
+  hiveserver2:
+    image: apache/hive:4.0.0
+    container_name: hiveserver2
+    hostname: hiveserver2
+    depends_on:
+      hive-metastore:
+        condition: service_started
+      namenode:
+        condition: service_started
+      datanode1:
+        condition: service_started
+    environment:
+      HADOOP_CONF_DIR: /opt/hadoop/etc/hadoop
+      HADOOP_HOME: /opt/hadoop
+      HIVE_CONF_DIR: /opt/hive/conf
+      SERVICE_NAME: hiveserver2
+      SERVICE_OPTS: "-Dhive.metastore.uris=thrift://hive-metastore:9083"
+      IS_RESUME: "true"
+    ports:
+      - "10000:10000"  # HiveServer2 Thrift
+      - "10002:10002"  # HiveServer2 Web UI
+    volumes:
+      - ./hive_config/hive-site.xml:/opt/hive/conf/hive-site.xml
+      - ./hadoop_config:/opt/hadoop/etc/hadoop
+      - ./source_data:/data
+      - ./jars/postgresql-42.7.9.jar:/opt/hive/lib/postgresql-42.7.9.jar
+    networks:
+      - hdfs_network_bridge
+    # entrypoint: >
+    #   bash -c "
+    #   exec /opt/hive/bin/hive --service hiveserver2
+    #   "
+    restart: unless-stopped
+    profiles:
+      - tool
+  
+  # Hive CLI (for interactive use)
+  hive-cli:
+    image: apache/hive:4.0.0
+    container_name: hive-cli
+    hostname: hive-cli
+    entrypoint: ["bash","-lc"]
+    command: ["sleep infinity"]
+    depends_on:
+      - hiveserver2
+    environment:
+      DB_DRIVER: postgres
+      SKIP_SCHEMA_INIT: "true"
+      HIVE_CONF_DIR: /opt/hive/conf
+      SERVICE_OPTS: "-Dhive.metastore.uris=thrift://hive-metastore:9083"
+    volumes:
+      - ./hive_config/hive-site.xml:/opt/hive/conf/hive-site.xml
+      - ./hadoop_config:/opt/hadoop/etc/hadoop
+      - ./source_data:/data
+      - ./jars/postgresql-42.7.9.jar:/opt/hive/lib/postgresql-42.7.9.jar
+    networks:
+      - hdfs_network_bridge
+    stdin_open: true
+    tty: true
+    profiles:
+      - tool
+
+volumes:
+  notebooks:
+  data:
+
+networks:
+  hdfs_network_bridge:
+    driver: bridge

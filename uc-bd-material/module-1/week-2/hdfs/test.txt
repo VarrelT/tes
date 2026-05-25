@@ -1,0 +1,3 @@
+Hello Hadoop
+This is a test file for HDFS.
+Big Data is awesome

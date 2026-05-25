@@ -1,0 +1,47 @@
+version: "3"
+
+services:
+  # Add 2 more datanodes
+  datanode2:
+    image: apache/hadoop:3.3.5
+    container_name: datanode2
+    hostname: datanode2
+    user: root
+    environment:
+      - HADOOP_HOME=/opt/hadoop
+    volumes:
+      - ./hadoop_datanode2:/opt/hadoop/data/dataNode
+      - ./hadoop_config:/opt/hadoop/etc/hadoop
+      - ./init-datanode.sh:/init-datanode.sh
+      - ./source_data/linkedin-data:/data/linkedin-data
+    ports:
+      - "9865:9864"
+    depends_on:
+      - namenode
+    command: ["/bin/bash", "/init-datanode.sh"]
+    networks:
+      - hdfs_network_bridge
+
+  datanode3:
+    image: apache/hadoop:3.3.5
+    container_name: datanode3
+    hostname: datanode3
+    user: root
+    environment:
+      - HADOOP_HOME=/opt/hadoop
+    volumes:
+      - ./hadoop_datanode3:/opt/hadoop/data/dataNode
+      - ./hadoop_config:/opt/hadoop/etc/hadoop
+      - ./init-datanode.sh:/init-datanode.sh
+      - ./source_data/linkedin-data:/data/linkedin-data
+    ports:
+      - "9866:9864"
+    depends_on:
+      - namenode
+    command: ["/bin/bash", "/init-datanode.sh"]
+    networks:
+      - hdfs_network_bridge
+
+networks:
+  hdfs_network_bridge:
+    driver: bridge
